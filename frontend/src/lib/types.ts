@@ -42,7 +42,7 @@ export interface VisionModelInfo {
   output_space: 'court' | 'image';
   available: boolean;
   unavailable_reason: string | null;
-  selection_mode: 'none' | 'multiple' | 'first_pose';
+  selection_mode: 'none' | 'multiple' | 'first_pose' | 'prompt';
   requires_calibration: boolean;
 }
 
@@ -88,6 +88,7 @@ export interface AnalysisOptions {
   max_frames: number;
   sample_fps: number;
   selections: PlayerBox[];
+  gemini_target?: 'near_player' | 'right_pair' | null;
   calibration: { width: number; height: number; corners_px: [number, number][] };
 }
 export interface ClipPreview {

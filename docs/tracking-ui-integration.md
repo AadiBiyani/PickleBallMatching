@@ -112,3 +112,9 @@ Checks: from `backend/`, run the YOLO interpreter with `-m pytest -q`; from
 real-browser procedure is `backend/scripts/browser_smoke.py --help`; install
 YOLO's locked `browser` dependency group first. It requires a calibrated local
 clip and explicitly chosen candidate numbers.
+
+## Gemini integration — December 6
+
+Liam’s analyzer now runs in the harness environment as the third model option. Choose either target on the model screen after loading a local preview. Add `GEMINI_API_KEY` in the repository-root `.env` on the machine running the backend. Each job requires explicit confirmation for the selected clip before it can send frames. See [backend setup](../backend/README.md#gemini-in-the-tracking-ui) for installation and run behavior.
+
+Validation on the combined code: 63 backend tests and 67 harness tests passed. Two new API-to-worker cases exercise both prompts, consent refusal, shared geometry, missing and invalid answers, and exported provenance using synthetic frames and a stubbed provider. YOLO and MediaPipe also ran locally on ten source frames each. The web build, type check, and two frontend tests passed. The browser check exercised all three model choices, consent reset on clip change, keyboard activation, and the Gemini request payload using an intercepted upload. A live Google inference on this merge still requires a configured key and consented test clip.

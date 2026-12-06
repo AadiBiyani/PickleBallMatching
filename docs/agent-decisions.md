@@ -307,3 +307,28 @@ Commands, outcomes, limitations and local evidence are in
 - **Human direction:** time constraints limit Liam's Gemini option to a disabled, gray model-selection card. Open a PR for the existing tracking UI integration with this placeholder.
 - **Decision:** label the option "Coming soon" and "Not connected in this prototype." Use the existing accessible disabled selection control; hide the placeholder if the backend later advertises a Gemini model. YOLO, MediaPipe and the separate simulated flow keep their current behavior.
 - **Alternative and consequence:** full integration of PR #8 would require worker dispatch, consent, request bounds and contract validation. That work is deferred. This placeholder adds no SDK, API-key handling, remote calls or backend model registration.
+### AD-016: Gemini returns only a foot point; remote models need confirmed consent
+
+- **Date:** 2026-11-18
+- **Related:** `liam/experiment/no-issue-gemini-analyzer`; follows AD-014 and AD-015; FR-08, NFR-06, SYS-08
+- **Decided by:** Liam (human) chose to port the Gemini work from `liam-test-harness` to the shared harness, focus on Gemini only, and add a court view. The agent proposed and implemented the contract, the consent check, and the results labelling.
+- **Decision:**
+  - The Gemini analyzer returns one foot point per frame, as integers 0-1000 normalized to the image, converted to pixels of the frame it was given. It does not pick a zone; the harness and the backend derive zones from feet (AD-014). It reports `output_space = "image"`.
+  - Each frame's answer is validated on its own. An invalid answer gets no point and is counted as missing, never dropped or retried. A request with no response (no key, persistent rate limit, daily quota, provider error) stops the run instead of marking frames not visible.
+  - Remote analyzers are refused without explicit consent: `--consent-confirmed` in the harness CLI, `consent_confirmed` on `POST /upload`, and a checkbox on the model screen.
+  - Results label attempt outcomes as simulated for every tracking model, because `simulate_attempts` runs whichever model tracked the player.
+  - The results screen plots each frame's court position; frames without one are counted, not drawn, clamped or interpolated.
+- **Alternatives considered:**
+  - Keep the `liam-test-harness` design, where the model chooses the zone. It would not fit `locate(frames)`, and a model's zone could disagree with the homography's.
+  - Leave consent as a warning only (the state after #6). Frames would reach Google without any confirmation.
+  - Copy the analyzer into `backend/` instead of importing it from `experiments/vlm-harness`. That would duplicate the adapter, cache and rate limiting while the harness is still changing.
+- **Rationale:** One point contract keeps Gemini comparable with the pixel models in the harness and the app. SYS-08 needs consent before footage leaves the machine, so it is enforced where the frames are sent, not only shown in the UI.
+- **Consequences:**
+  - The backend imports the analyzer from `experiments/`, which `DEVELOPMENT.md` discourages for product code. It is prototype-only, and registration is skipped when the harness or OpenCV is missing. When the harness graduates to `models/`, import from there.
+  - The Gemini response cache under `experiments/vlm-harness/output/` is shared by the CLI and the app.
+  - On one 30 s clip, Gemini returned 30/30 valid points that an eye check placed on the right player, but one request took 18 minutes. There is no request timeout or progress display yet, and no labelled accuracy result.
+  - The straight-line homography does not model lens distortion, so feet on a curved near baseline can project past 44 ft and become `out_of_court`.
+
+## 2026-12-06 — Integrate Liam’s Gemini model
+
+The team requested merging Liam’s PR #8 branch into the tracking UI branch. The worker now runs Gemini through the shared court harness. One model option offers both of Liam’s targeting prompts. Remote analysis requires clip-specific consent and uses a separate worker slot. Only the worker loads the server-side API key. The real tracking results show positions and gaps for all three models.

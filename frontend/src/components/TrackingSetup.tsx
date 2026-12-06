@@ -15,6 +15,7 @@ const emptyCorners = (): string[][] => CORNERS.map(() => ['', '']);
 export function TrackingSetup({ clipId, model, onChange }: {
   clipId: string; model: VisionModelInfo; onChange: (options: AnalysisOptions | undefined) => void;
 }) {
+  const [target, setTarget] = useState<'near_player' | 'right_pair'>('near_player');
   const [frame, setFrame] = useState('0');
   const [limit, setLimit] = useState('300');
   const [fps, setFps] = useState('1');
@@ -39,9 +40,10 @@ export function TrackingSetup({ clipId, model, onChange }: {
     onChange(ready && preview ? {
       start_frame: preview.frame_index, max_frames: Number(limit), sample_fps: Number(fps),
       calibration: { width: preview.source.width, height: preview.source.height, corners_px: points as [number, number][] },
+      ...(model.selection_mode === 'prompt' ? { gemini_target: target } : {}),
       selections: preview.candidates.filter((c) => selected.includes(c.candidate_id)).map((c) => c.bbox),
     } : undefined);
-  }, [ready, preview, points, selected, limit, fps, onChange]);
+  }, [ready, preview, points, selected, limit, fps, onChange, model.selection_mode, target]);
 
   const load = async () => {
     if (!Number.isInteger(Number(frame)) || Number(frame) < 0 || !frame.trim()) {
@@ -107,6 +109,13 @@ export function TrackingSetup({ clipId, model, onChange }: {
         {preview.candidates.map((c) => <SelectionControl key={c.candidate_id} onPress={() => toggle(c.candidate_id)} role="checkbox" label={`Player candidate ${c.candidate_id + 1}`} checked={selected.includes(c.candidate_id)}><View style={[styles.choice, selected.includes(c.candidate_id) && { borderColor: colors.primary, backgroundColor: colors.primarySoft }]}>
           <Text style={type.body}>{selected.includes(c.candidate_id) ? '✓' : '○'} Player candidate {c.candidate_id + 1}</Text>
         </View></SelectionControl>)}
+      </Card> : model.selection_mode === 'prompt' ? <Card style={{ gap: space.sm }}>
+        <Text style={type.h2}>Player to follow</Text>
+        <Text style={type.small}>Gemini estimates one player’s position in each sample. Choose the description that matches your clip.</Text>
+        {([['near_player', 'Near-side drill player'], ['right_pair', 'Near player of the right-hand pair']] as const).map(([id, label]) =>
+          <SelectionControl key={id} role="radio" label={label} checked={target === id} onPress={() => setTarget(id)}>
+            <Text style={type.body}>{target === id ? '●' : '○'} {label}</Text>
+          </SelectionControl>)}
       </Card> : <Notice title="One detected pose, no identity lock" tone="warning">MediaPipe chooses a pose separately at each sample. It can switch people in a doubles clip. Use single-player footage for an interpretable demonstration.</Notice>}
       <Card style={{ gap: space.sm }}>
         <Text style={type.body}>Maximum frames to process (1–1800)</Text>

@@ -54,7 +54,7 @@ class VisionModelInfo(BaseModel):
     output_space: Literal["court", "image"]
     available: bool = True
     unavailable_reason: str | None = None
-    selection_mode: Literal["none", "multiple", "first_pose"] = "none"
+    selection_mode: Literal["none", "multiple", "first_pose", "prompt"] = "none"
     requires_calibration: bool = False
 
 
@@ -246,11 +246,13 @@ class AnalysisOptions(StrictInput):
     sample_fps: float = Field(default=1, gt=0, le=10)
     selections: list[PlayerBox] = Field(default_factory=list, max_length=8)
     calibration: Calibration
+    gemini_target: Literal["near_player", "right_pair"] | None = None
 
 
 class UploadRequest(StrictInput):
     model_id: str
     clip_id: str
+    consent_confirmed: bool = Field(default=False, strict=True)
     analysis: AnalysisOptions | None = None
 
 

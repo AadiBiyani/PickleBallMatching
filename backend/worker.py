@@ -1,6 +1,6 @@
 """Local prototype subprocess. Heavy dependencies stay in the model environment.
 
-The API supplies a server-owned JSON request path. Both real pipelines use the
+The API supplies a server-owned JSON request path. The tracking pipelines use the
 same harness projection; this bridge can be retired when experiments graduate
 to a versioned models package. Nothing here classifies drill attempts.
 """
@@ -89,7 +89,7 @@ def validate(request, info):
 
 def analyze(request, output):
     from harness.analyzers.base import create_analyzer
-    from harness.run import run_harness
+    from harness.run import load_env, run_harness
 
     video = Path(request["video"])
     info = video_info(video)
@@ -125,18 +125,37 @@ def analyze(request, output):
             shutil.copyfile(native / name, output / name)
         players = list(tracked["metadata"]["selected_track_ids"])
         reference = "ankle_midpoint"
+        model_spec = "yolo:yolo26n-pose"
+        packages = ("ultralytics", "numpy", "opencv-python")
     elif kind == "mediapipe":
         if options["selections"]:
             raise ValueError("MediaPipe does not support selected-player identity tracking.")
         players, reference = ["detected_pose"], "heel_midpoint_or_single_heel"
+        model_spec = "mediapipe:pose-landmarker-lite"
+        packages = ("mediapipe", "numpy", "opencv-contrib-python")
+    elif kind == "gemini":
+        if request.get("consent_confirmed") is not True:
+            raise ValueError("Confirm participant consent before sending footage to Google.")
+        if options["selections"]:
+            raise ValueError("Gemini uses a targeting prompt instead of player boxes.")
+        target = options.get("gemini_target") or "near_player"
+        prompts = {"near_player": "foot_gemini_v1.txt", "right_pair": "foot_gemini_v1_right.txt"}
+        prompt = ROOT / "experiments/vlm-harness/prompts" / prompts[target]
+        load_env()
+        players, reference = [target], "prompted_foot_midpoint"
+        model_spec = "gemini:gemini-3.8-flash"
+        packages = ("google-genai", "numpy", "opencv-contrib-python")
     else:
         raise ValueError("Unknown real tracking model.")
     rows, audits = [], {}
     for player in players:
-        analyzer = create_analyzer(
-            "yolo:yolo26n-pose" if kind == "yolo" else "mediapipe:pose-landmarker-lite",
-            **({"positions_path": positions, "player_id": player} if positions else {}),
-        )
+        kwargs = {"positions_path": positions, "player_id": player} if positions else {}
+        if kind == "gemini":
+            kwargs["prompt_path"] = prompt
+        analyzer = create_analyzer(model_spec, **kwargs)
+        if kind == "gemini":
+            analyzer.batch_size = 8
+        model_name = analyzer.model_id
         try:
             outcome = run_harness(
                 video,
@@ -146,9 +165,25 @@ def analyze(request, output):
                 output_root=output / "evaluations",
                 start_frame=start,
                 stop_frame=stop,
+                consent_confirmed=request.get("consent_confirmed") is True,
             )
+            audit = json.loads((outcome.run_dir / "summary.json").read_text())
+            if hasattr(analyzer, "provenance"):
+                audit["analyzer"] = analyzer.provenance()
+            audits[player] = audit
+            frame_details = {f["frame_index"]: f for f in audit["analyzer"]["frames"]} if kind == "gemini" else {}
             for row in outcome.rows:
-                observation = analyzer.records[row["source_frame_index"]] if kind == "yolo" else None
+                if kind == "yolo":
+                    observation = analyzer.records[row["source_frame_index"]]
+                    status, reason = observation.status, observation.reason
+                elif kind == "gemini":
+                    detail = frame_details[row["frame_index"]]
+                    status = detail["status"]
+                    reason = detail["reason"] or ("Feet not visible in this sample." if status == "not_visible" else None)
+                elif row["x_px"] is None:
+                    status, reason = "not_visible", "No usable heel point in the sampled frame."
+                else:
+                    status, reason = "ok", None
                 rows.append(
                     {
                         **{
@@ -166,19 +201,10 @@ def analyze(request, output):
                         },
                         "player_id": player,
                         "point_source": reference,
-                        "status": observation.status
-                        if observation
-                        else ("ok" if row["x_px"] is not None else "not_visible"),
-                        "reason": observation.reason
-                        if observation
-                        else (
-                            None if row["x_px"] is not None else "No usable heel point in the sampled frame."
-                        ),
+                        "status": status,
+                        "reason": reason,
                     }
                 )
-            audits[player] = json.loads((outcome.run_dir / "summary.json").read_text())
-            if kind == "yolo":
-                audits[player]["analyzer"] = analyzer.provenance()
         finally:
             if hasattr(analyzer, "close"):
                 analyzer.close()
@@ -197,15 +223,12 @@ def analyze(request, output):
             "source_sha256": source_hash,
             "source": info,
             "kind": kind,
+            "consent_confirmed": request.get("consent_confirmed") is True,
             "analysis": options,
             "players": audits,
             "software": {
                 name: importlib.metadata.version(name)
-                for name in (
-                    ("ultralytics", "numpy", "opencv-python")
-                    if kind == "yolo"
-                    else ("mediapipe", "numpy", "opencv-contrib-python")
-                )
+                for name in packages
             },
             "attempts_source": "unavailable",
             "accuracy_evaluated": False,
@@ -222,11 +245,13 @@ def analyze(request, output):
         limitations.append(
             "MediaPipe returns the first pose at each sample. It can switch people; identity is not locked."
         )
+    if kind == "gemini":
+        limitations.append("Gemini estimates the player specified by the prompt. Identity can vary by frame.")
     return {
         "rows": rows,
         "summary": {
             "kind": kind,
-            "model_id": "yolo26n-pose.pt" if kind == "yolo" else "pose_landmarker_lite",
+            "model_id": model_name,
             "model_version": "integration-1",
             "sample_fps": options["sample_fps"],
             "frame_size_px": [info["width"], info["height"]],

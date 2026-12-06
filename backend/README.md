@@ -43,14 +43,28 @@ Feet are the project's unit for positions and distances. **Court feet:** the ori
 
 - **Otherwise:** subclass `VisionModel` (`app/vision/base.py`), implement `locate()`, and register it.
 
-Frames have the harness frame fields (`index`, `time_s`, `width_px`, `height_px`, `image`). For real clips, `image` is a BGR NumPy array. Each model sets `sample_fps`, the number of frames per second it is given (10 by default; 1 suits slow remote models). Set `is_remote = True` if frames leave the machine, and the app will show a consent warning (SYS-08).
+Frames have the harness frame fields (`index`, `time_s`, `width_px`, `height_px`, `image`). For real clips, `image` is a BGR NumPy array. Each model sets `sample_fps`, the number of frames per second it is given (10 by default; 1 suits slow remote models). Set `is_remote = True` if frames leave the machine. The app then shows a consent warning and checkbox, and `POST /upload` refuses the model unless the request has `"consent_confirmed": true` (SYS-08).
+
+## Gemini in the tracking UI
+
+Select **Gemini 3.8 Flash**, load a frame, and mark or verify the four court corners. Choose the near-side drill player or the near player of the right-hand pair. Confirm that everyone visible in this clip agreed to sending sampled frames to Google, then choose **Analyze player positions**. The preview stays local. Results use the same court playback and CSV/JSON exports as YOLO and MediaPipe.
+
+In the **repository-root** `.env`, enter your key on the `GEMINI_API_KEY=` line. This file is ignored by Git. The Python worker loads it when a job starts. The harness also supports `experiments/vlm-harness/.env` and an exported variable. Use one location to avoid ambiguity.
+
+From the repository root, install the harness dependencies in the worker environment (Python 3.12):
+
+```sh
+uv pip install --python experiments/vlm-harness/.venv/bin/python -r experiments/vlm-harness/requirements.txt
+```
+
+On Windows the interpreter path ends in `.venv/Scripts/python.exe`. To use another worker interpreter, set `GEMINI_PYTHON`. Frame coordinates, prompt version, response statuses, and consent confirmation are recorded with the run. Missing feet and invalid responses remain distinguishable. Gemini uses batches of eight, a local response cache, and a 30-minute job timeout. A separate remote job slot lets local models run while Google responds. See [tracking UI setup](../docs/tracking-ui-integration.md) for frontend/backend start commands.
 
 ## Clips and court corners
 
 - Put pre-recorded clips (`.mp4` or `.mov`) in `sample_clips/`. They're gitignored.
 - Clips analyzed by a pixel (`"image"`) model need their corners in `sample_clips/corners.json`, which is gitignored.
   - The format is the harness's corner registry (see `corners.example.json`), so a registry made with the harness's `mark_corners.py` can be copied over unchanged.
-  - Without corners, such a clip can't be uploaded with a pixel model. Court models report feet themselves and don't need corners.
+  - The UI can also collect the four corners during frame preview.
   - Corners for a different video size are refused, as in the harness.
 - The built-in synthetic clip uses the example corners.
 - Real clips need OpenCV for frame extraction: `pip install -r requirements-vision.txt`.
