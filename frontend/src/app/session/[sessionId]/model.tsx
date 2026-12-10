@@ -32,6 +32,7 @@ export default function ChooseModel() {
   const session = useApi(() => api.session(sessionId), [sessionId]);
   const [chosenModel, setModelId] = useState<string>();
   const [chosenClip, setClipId] = useState<string>();
+  const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [analysis, setAnalysis] = useState<AnalysisOptions>();
@@ -50,10 +51,13 @@ export default function ChooseModel() {
   const clipAllowed = !!clip && !blockReason(clip);
 
   const upload = async () => {
-    if (!modelId || !clipId) return;
+    if (!modelId || !clipId || (model?.is_remote && !consent)) return;
     setBusy(true);
     setError(undefined);
-    const r = await uploadSession(sessionId, modelId, clipId, model?.requires_calibration ? analysis : undefined);
+    const r = await uploadSession(sessionId, modelId, clipId, {
+      analysis: model?.requires_calibration ? analysis : undefined,
+      consent_confirmed: model?.is_remote && consent,
+    });
     if (r.ok) router.replace(`/session/${sessionId}/status`);
     else if (r.retryable && !model?.requires_calibration)
       router.replace(`/session/${sessionId}/upload-error?model=${modelId}&clip=${encodeURIComponent(clipId)}`);
@@ -68,7 +72,7 @@ export default function ChooseModel() {
     <Screen
       title="Analysis model"
       back={false}
-      footer={<Button label={model?.requires_calibration ? 'Analyze player positions' : 'Run simulated analysis'} onPress={upload} loading={busy} disabled={!model || !model.available || !clipAllowed || (model.requires_calibration && !analysis)} />}
+      footer={<Button label={model?.requires_calibration ? 'Analyze player positions' : 'Run simulated analysis'} onPress={upload} loading={busy} disabled={!model || !model.available || !clipAllowed || (model.is_remote && !consent) || (model.requires_calibration && !analysis)} />}
     >
       <Notice title="Prototype only" tone="warning">
         Choose a tracking model for a prerecorded clip. Real models estimate player positions; attempt scoring and live recording are not part of this run.
@@ -89,7 +93,7 @@ export default function ChooseModel() {
           <Label>Vision model</Label>
           <View style={{ gap: space.sm }}>
             {models.data.map((m) => (
-              <SelectionControl key={m.id} disabled={!m.available} onPress={() => { if (m.id !== modelId) { setAnalysis(undefined); setError(undefined); setModelId(m.id); } }} role="radio" label={m.name} checked={m.id === modelId}>
+              <SelectionControl key={m.id} disabled={!m.available} onPress={() => { if (m.id !== modelId) { setAnalysis(undefined); setError(undefined); setConsent(false); setModelId(m.id); } }} role="radio" label={m.name} checked={m.id === modelId}>
                 <Card style={[styles.option, m.id === modelId && styles.optionOn]}>
                   <Radio on={m.id === modelId} />
                   <View style={{ flex: 1 }}>
@@ -108,19 +112,6 @@ export default function ChooseModel() {
                 </Card>
               </SelectionControl>
             ))}
-            {!models.data.some((m) => m.kind === 'gemini') && (
-              <SelectionControl disabled checked={false} role="radio" label="Gemini — Coming soon" onPress={() => {}}>
-                <Card style={[styles.option, styles.optionDisabled]}>
-                  <Radio on={false} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={[type.body, { fontWeight: '600', color: colors.muted }]}>Gemini</Text>
-                    <Text style={type.small}>Liam</Text>
-                    <Text style={[type.small, { fontWeight: '600' }]}>Coming soon</Text>
-                    <Text style={type.small}>Not connected in this prototype.</Text>
-                  </View>
-                </Card>
-              </SelectionControl>
-            )}
           </View>
         </View>
       )}
@@ -139,7 +130,7 @@ export default function ChooseModel() {
                 <SelectionControl
                   key={c.id}
                   disabled={blocked}
-                  onPress={() => { if (c.id !== clipId) { setAnalysis(undefined); setError(undefined); setClipId(c.id); } }}
+                  onPress={() => { if (c.id !== clipId) { setAnalysis(undefined); setError(undefined); setConsent(false); setClipId(c.id); } }}
                   role="radio"
                   label={c.name}
                   checked={c.id === clipId}
@@ -163,6 +154,16 @@ export default function ChooseModel() {
         </View>
       )}
       {model?.requires_calibration && clipAllowed && clipId && <TrackingSetup key={`${model.id}:${clipId}`} model={model} clipId={clipId} onChange={setAnalysis} />}
+      {model?.is_remote && clip && clipAllowed && (
+        <Card style={{ gap: space.sm }}>
+          <Text style={type.h2}>Send sampled frames to Google</Text>
+          <Text style={type.small}>Google may use free-tier requests to improve its products. Loading a preview stays local.</Text>
+          <SelectionControl role="checkbox" checked={consent} onPress={() => setConsent(!consent)}
+            label="Everyone visible in this clip agreed to sending frames to Google">
+            <Text style={type.body}>{consent ? '☑' : '☐'} Everyone visible in {clip.name} agreed to sending these frames to Google.</Text>
+          </SelectionControl>
+        </Card>
+      )}
       {error && (
         <Notice title="Can't start analysis" tone="danger">
           {error}
@@ -175,7 +176,6 @@ export default function ChooseModel() {
 const styles = StyleSheet.create({
   option: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   optionOn: { borderColor: colors.primary, borderWidth: 2 },
-  optionDisabled: { backgroundColor: colors.disabled },
   radio: {
     width: 22,
     height: 22,

@@ -13,6 +13,7 @@ from .store import store
 from .vision.workers import RUNTIME, invoke
 
 SLOTS = BoundedSemaphore(4)
+REMOTE_SLOT = BoundedSemaphore(1)
 ARTIFACTS = {"track.json", "track.csv", "provenance.json", "positions.json", "positions.csv"}
 STEPS = ["Queued for tracking", "Track players and map court positions", "Prepare tracking results"]
 
@@ -31,6 +32,10 @@ def validate_options(req, model):
         raise HTTPException(422, "Court corners must lie inside the original image.")
     if model.kind == "yolo" and not options.selections:
         raise HTTPException(422, "Select at least one player for YOLO.")
+    if model.kind != "gemini" and options.gemini_target is not None:
+        raise HTTPException(422, "The Gemini targeting prompt applies only to Gemini.")
+    if model.kind == "gemini" and options.selections:
+        raise HTTPException(422, "Gemini selects a player by prompt. Remove player boxes.")
     if model.kind == "mediapipe" and options.selections:
         raise HTTPException(422, "MediaPipe does not support selected-player identity tracking.")
     boxes = [tuple(box.model_dump().values()) for box in options.selections]
@@ -42,7 +47,8 @@ def validate_options(req, model):
 
 def queue(session, req, model, clip, path, background):
     validate_options(req, model)
-    if not SLOTS.acquire(blocking=False):
+    slots = REMOTE_SLOT if model.is_remote else SLOTS
+    if not slots.acquire(blocking=False):
         raise HTTPException(429, "Tracking queue is full. Wait for a job to finish, then retry.")
     try:
         session = store.update(
@@ -58,9 +64,10 @@ def queue(session, req, model, clip, path, background):
             analysis=req.analysis,
             upload_attempts=session.upload_attempts + 1,
         )
-        background.add_task(run, session.id, model.kind, path, req.analysis.model_dump(mode="json"))
+        background.add_task(run, session.id, model.kind, path, req.analysis.model_dump(mode="json"),
+                            req.consent_confirmed, slots)
     except Exception:
-        SLOTS.release()
+        slots.release()
         raise
     return session
 
@@ -102,7 +109,7 @@ def validated_result(data, expected_kind=None):
     return rows, summary
 
 
-def run(session_id, kind, video, analysis):
+def run(session_id, kind, video, analysis, consent_confirmed, slots):
     directory = RUNTIME / "sessions" / session_id / uuid.uuid4().hex
     try:
         with store.lock:
@@ -110,7 +117,8 @@ def run(session_id, kind, video, analysis):
                 return
             store.update(session_id, status="processing", step=1)
         data = invoke(
-            kind, {"operation": "analyze", "kind": kind, "video": str(video), "analysis": analysis}, directory
+            kind, {"operation": "analyze", "kind": kind, "video": str(video), "analysis": analysis,
+                   "consent_confirmed": consent_confirmed}, directory
         )
         rows, summary = validated_result(data, kind)
         with store.lock:
@@ -126,7 +134,7 @@ def run(session_id, kind, video, analysis):
             if session_id in store.sessions:
                 store.update(session_id, status="failed", error=f"Tracking failed: {exc}")
     finally:
-        SLOTS.release()
+        slots.release()
 
 
 def artifact(session_id: str, name: str) -> Path:

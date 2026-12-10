@@ -13,6 +13,7 @@ RUNTIME = ROOT / "backend" / "runtime"
 WORKER = ROOT / "backend" / "worker.py"
 # Serialize previews and analysis too: a model process must not compete with another job.
 _worker_lock = threading.Lock()
+_remote_lock = threading.Lock()
 
 
 def interpreter(kind: str) -> Path:
@@ -35,6 +36,7 @@ class WorkerModel(VisionModel):
     def __init__(self, kind, model_id, name, owner, description):
         self.kind, self.model_id = kind, model_id
         self.id = f"{kind}:{model_id}"
+        self.is_remote = kind == "gemini"
         self.name, self.owner, self.description = name, owner, description
 
     def info(self):
@@ -48,7 +50,7 @@ class WorkerModel(VisionModel):
                     "unavailable_reason": None
                     if available
                     else f"Set up the {self.kind} worker environment; see backend/README.md.",
-                    "selection_mode": "multiple" if self.kind == "yolo" else "first_pose",
+                    "selection_mode": {"yolo": "multiple", "mediapipe": "first_pose", "gemini": "prompt"}[self.kind],
                     "requires_calibration": True,
                 }
             )
@@ -60,14 +62,17 @@ class WorkerModel(VisionModel):
         )
 
 
-def invoke(kind: str, request: dict, directory: Path, *, timeout=600) -> dict:
+def invoke(kind: str, request: dict, directory: Path, *, timeout=None) -> dict:
     python = interpreter(kind)
     if not python.is_file():
         raise ValueError(f"The {kind} environment is unavailable. See backend/README.md.")
     directory.mkdir(parents=True, exist_ok=True)
     request_file = directory / "request.json"
     request_file.write_text(json.dumps(request, allow_nan=False), encoding="utf-8")
-    with _worker_lock:
+    remote_analysis = kind == "gemini" and request["operation"] == "analyze"
+    if timeout is None:
+        timeout = 1800 if remote_analysis else 600
+    with _remote_lock if remote_analysis else _worker_lock:
         try:
             completed = subprocess.run(
                 [str(python), str(WORKER), str(request_file)],

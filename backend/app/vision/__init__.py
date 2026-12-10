@@ -1,14 +1,4 @@
-"""Registry of available player-tracking models (prototype model selector).
-
-Models default to reporting court feet (`output_space = "court"`). Register a
-harness analyzer, which reports pixels, like this (example; not yet available
-on this branch). Add output_space="court" once it reports feet:
-
-    from harness.analyzers.yolo import YoloAnalyzer          # from the harness branch
-    _MODELS.append(HarnessAnalyzer(YoloAnalyzer("yolo26n-pose"),
-                                   name="YOLO pose + ByteTrack", owner="Aadi",
-                                   description="...", sample_fps=10))
-"""
+"""Models available through the prototype session API."""
 
 from .base import HarnessAnalyzer, LocatedPoint, VisionModel
 from .simulated import SimulatedModel
@@ -20,6 +10,8 @@ _MODELS: list[VisionModel] = [
                 "Tracks explicitly selected players continuously; ankle midpoint positions."),
     WorkerModel("mediapipe", "pose-landmarker-lite", "MediaPipe Pose Landmarker", "Nishaant",
                 "One detected pose per sample; heel positions. No selected-player identity lock."),
+    WorkerModel("gemini", "gemini-3.8-flash", "Gemini 3.8 Flash", "Liam",
+                "Estimates one near-side player’s foot position from sampled frames sent to Google."),
 ]
 
 MODELS: dict[str, VisionModel] = {m.id: m for m in _MODELS}

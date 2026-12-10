@@ -4,18 +4,17 @@ import { Linking, Text, View } from 'react-native';
 import Svg, { Circle, Line, Polyline, Rect, Text as SvgText } from 'react-native-svg';
 
 import { api } from '@/lib/api';
-import { useApi } from '@/lib/hooks';
+import type { AsyncState } from '@/lib/hooks';
 import { colors, space, type } from '@/lib/theme';
 import { trailSegments } from '@/lib/tracking-view';
-import type { Results } from '@/lib/types';
+import type { CourtPoint, Results } from '@/lib/types';
 import { Button, Card, LoadState, Notice, Row, Screen, StatTile } from './ui';
 import { SelectionControl } from './SelectionControl';
 
 const PLAYER_COLORS = ['#D6EF3C', '#FFB58A', '#87E4FF', '#E1BBFF', '#FFFFFF', '#FF8EB4', '#9AFFCD', '#FFC857'];
 
-export function TrackingResults({ results }: { results: Results }) {
+export function TrackingResults({ results, track }: { results: Results; track: AsyncState<CourtPoint[]> }) {
   const router = useRouter();
-  const track = useApi(() => api.track(results.session_id), [results.session_id]);
   const [cursor, setCursor] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [player, setPlayer] = useState('all');
@@ -40,7 +39,7 @@ export function TrackingResults({ results }: { results: Results }) {
 
   return <Screen title="Player tracking results" onBack={() => router.replace('/')}
     footer={<Button label="Analyze another clip" variant="secondary" onPress={() => router.replace('/')} />}>
-    <Notice title="Real position estimates">{results.track.model_id} · {results.track.players.length} {results.track.kind === 'mediapipe' ? 'detected pose' : 'selected players'}. Return success, ball tracking and coverage scores are unavailable.</Notice>
+    <Notice title="Real position estimates">{results.track.model_id} · {results.track.players.length} {results.track.kind === 'gemini' ? 'prompt-selected player' : results.track.kind === 'mediapipe' ? 'detected pose' : 'selected players'}. Return success, ball tracking and coverage scores are unavailable.</Notice>
     {results.track.kind === 'mediapipe' && <Notice title="Identity is not locked" tone="warning">This model can switch people between samples. The dot represents the detected pose, not a consistently selected player.</Notice>}
     <Row>
       <StatTile label="Sampled frames" value={String(results.track.frames)} caption={`${results.track.sample_fps} samples/second`} />
